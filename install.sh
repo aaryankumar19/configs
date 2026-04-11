@@ -71,6 +71,29 @@ apt_install_if_missing() {
   fi
 }
 
+# safe_copy: backs up destination if it exists, then copies src → dest
+safe_copy() {
+  local src="$1"
+  local dest="$2"
+  mkdir -p "$(dirname "$dest")"
+
+  if [ ! -f "$src" ]; then
+    err "Source file not found: $src – skipping."
+    return 1
+  fi
+
+  if [ -e "$dest" ] || [ -L "$dest" ]; then
+    local backup="${dest}.bak.$(date +%Y%m%d_%H%M%S)"
+    warn "Backing up $dest → $backup"
+    cp -a "$dest" "$backup"
+    rm -f "$dest"
+  fi
+
+  cp "$src" "$dest"
+  log "Copied: $src → $dest"
+}
+
+# safe_symlink: backs up destination if it exists, then symlinks src → dest
 safe_symlink() {
   local src="$1"
   local dest="$2"
@@ -97,7 +120,20 @@ apt_update_if_stale
 section "Installing zsh"
 apt_install_if_missing zsh zsh
 
-# ─── 2. OH-MY-ZSH ────────────────────────────────────────────
+# ─── 2. BUILD-ESSENTIAL (required by cargo to compile crates) ─
+section "Installing build-essential (C linker for cargo)"
+if dpkg -s build-essential &>/dev/null 2>&1; then
+  warn "build-essential already installed – skipping."
+else
+  if sudo apt-get install -y build-essential; then
+    log "build-essential installed."
+  else
+    err "build-essential install failed – cargo tool compilation may fail."
+    SKIPPED+=("build-essential")
+  fi
+fi
+
+# ─── 3. OH-MY-ZSH ────────────────────────────────────────────
 section "Installing Oh My Zsh"
 if [ -d "$HOME/.oh-my-zsh" ]; then
   warn "Oh My Zsh already present – skipping."
@@ -111,7 +147,7 @@ else
   fi
 fi
 
-# ─── 3. DEFAULT SHELL → ZSH ──────────────────────────────────
+# ─── 4. DEFAULT SHELL → ZSH ──────────────────────────────────
 section "Setting default shell to zsh"
 if command -v zsh &>/dev/null; then
   ZSH_PATH="$(which zsh)"
@@ -130,7 +166,7 @@ else
   SKIPPED+=("chsh to zsh")
 fi
 
-# ─── 4. CARGO ────────────────────────────────────────────────
+# ─── 5. CARGO ────────────────────────────────────────────────
 section "Checking for Cargo / Rust"
 CARGO_OK=false
 if ! command -v cargo &>/dev/null; then
@@ -151,7 +187,7 @@ else
   CARGO_OK=true
 fi
 
-# ─── 5. CARGO TOOLS (parallel, idempotent) ───────────────────
+# ─── 6. CARGO TOOLS (parallel, idempotent) ───────────────────
 section "Installing cargo tools in parallel (eza, zoxide, stylua, selene)"
 
 declare -a PIDS=()
@@ -183,7 +219,7 @@ else
   warn "Skipping all cargo tools (cargo unavailable)."
 fi
 
-# ─── 6. STARSHIP ─────────────────────────────────────────────
+# ─── 7. STARSHIP ─────────────────────────────────────────────
 section "Installing Starship prompt"
 if command -v starship &>/dev/null; then
   warn "Starship already installed: $(starship --version)"
@@ -196,7 +232,7 @@ else
   fi
 fi
 
-# ─── 7. NEOVIM ───────────────────────────────────────────────
+# ─── 8. NEOVIM ───────────────────────────────────────────────
 section "Installing Neovim"
 if [ -x /opt/nvim/bin/nvim ]; then
   warn "Neovim already at /opt/nvim: $(/opt/nvim/bin/nvim --version | head -1)"
@@ -219,7 +255,7 @@ NVIM_PATH_LINE='export PATH="/opt/nvim/bin:$PATH"'
 add_to_zshrc "${NVIM_PATH_LINE}"
 export PATH="/opt/nvim/bin:$PATH"
 
-# ─── 8. FASTFETCH (PPA → apt) ────────────────────────────────
+# ─── 9. FASTFETCH (PPA → apt) ────────────────────────────────
 section "Installing fastfetch"
 if command -v fastfetch &>/dev/null; then
   warn "fastfetch already installed: $(fastfetch --version 2>/dev/null | head -1)"
@@ -230,20 +266,20 @@ else
      sudo apt-get install -y fastfetch; then
     log "fastfetch installed: $(fastfetch --version | head -1)"
   else
-    err "fastfetch install failed (PPA + apt) – skipping."
+    err "fastfetch install failed – skipping."
     SKIPPED+=("fastfetch")
   fi
 fi
 
-# ─── 9. YAZI ─────────────────────────────────────────────────
+# ─── 10. YAZI ────────────────────────────────────────────────
 section "Installing yazi"
 apt_install_if_missing yazi yazi
 
-# ─── 10. FZF ─────────────────────────────────────────────────
+# ─── 11. FZF ─────────────────────────────────────────────────
 section "Installing fzf"
 apt_install_if_missing fzf fzf
 
-# ─── 11. RANGER ──────────────────────────────────────────────
+# ─── 12. RANGER ──────────────────────────────────────────────
 section "Installing ranger"
 apt_install_if_missing ranger ranger
 
@@ -259,13 +295,14 @@ add_to_zshrc '[ -f /usr/share/doc/fzf/examples/completion.zsh ]   && source /usr
 #  CONFIG PHASE
 # ═════════════════════════════════════════════════════════════
 section "Config deployment"
-echo -e "${CYAN}The following configs will be symlinked from this repo into ~/.config:${NC}"
+echo -e "${CYAN}The following configs will be copied/symlinked into place:${NC}"
 echo ""
-echo "  nvim/                    → ~/.config/nvim"
-echo "  starship/starship.toml   → ~/.config/starship.toml"
-echo "  fastfetch/               → ~/.config/fastfetch"
-echo "  kitty/                   → ~/.config/kitty"
-echo "  alacritty/               → ~/.config/alacritty"
+echo "  .zshrc                   → ~/.zshrc          (copied)"
+echo "  nvim/                    → ~/.config/nvim     (symlinked)"
+echo "  starship/starship.toml   → ~/.config/starship.toml (symlinked)"
+echo "  fastfetch/               → ~/.config/fastfetch (symlinked)"
+echo "  kitty/                   → ~/.config/kitty    (symlinked)"
+echo "  alacritty/               → ~/.config/alacritty (symlinked)"
 echo ""
 echo -e "${YELLOW}Existing files/dirs will be backed up automatically (*.bak.<timestamp>).${NC}"
 echo ""
@@ -273,6 +310,16 @@ read -rp "Apply configs? [y/N] " REPLY
 echo ""
 
 if [[ "${REPLY,,}" =~ ^y(es)?$ ]]; then
+
+  # ── .zshrc: copy directly (not symlinked) ────────────────
+  if [ -f "${REPO_DIR}/.zshrc" ]; then
+    safe_copy "${REPO_DIR}/.zshrc" "$HOME/.zshrc"
+  else
+    warn "No .zshrc found in repo root (${REPO_DIR}/.zshrc) – skipping."
+    SKIPPED+=("config: .zshrc (not found in repo)")
+  fi
+
+  # ── ~/.config entries: symlinked ─────────────────────────
   for pair in \
     "${REPO_DIR}/nvim:$HOME/.config/nvim" \
     "${REPO_DIR}/starship/starship.toml:$HOME/.config/starship.toml" \
@@ -288,15 +335,14 @@ if [[ "${REPLY,,}" =~ ^y(es)?$ ]]; then
   done
 
   echo ""
-  echo -e "${CYAN}Symlink summary:${NC}"
-  for dest in \
-    "$HOME/.config/nvim" \
-    "$HOME/.config/starship.toml" \
-    "$HOME/.config/fastfetch" \
-    "$HOME/.config/kitty" \
-    "$HOME/.config/alacritty"; do
-    [ -L "$dest" ] && echo "  $dest → $(readlink "$dest")"
-  done
+  echo -e "${CYAN}Config summary:${NC}"
+  [ -f "$HOME/.zshrc" ]              && echo "  ~/.zshrc                 (copied)"
+  [ -L "$HOME/.config/nvim" ]        && echo "  ~/.config/nvim           → $(readlink "$HOME/.config/nvim")"
+  [ -L "$HOME/.config/starship.toml" ] && echo "  ~/.config/starship.toml  → $(readlink "$HOME/.config/starship.toml")"
+  [ -L "$HOME/.config/fastfetch" ]   && echo "  ~/.config/fastfetch      → $(readlink "$HOME/.config/fastfetch")"
+  [ -L "$HOME/.config/kitty" ]       && echo "  ~/.config/kitty          → $(readlink "$HOME/.config/kitty")"
+  [ -L "$HOME/.config/alacritty" ]   && echo "  ~/.config/alacritty      → $(readlink "$HOME/.config/alacritty")"
+
 else
   warn "Config deployment skipped. Re-run the script to apply configs later."
 fi
@@ -309,18 +355,18 @@ echo -e "${GREEN}✓ Setup complete on Ubuntu ${VERSION_ID}!${NC}"
 echo -e "${YELLOW}Reload your shell:  source ~/.zshrc  (or open a new terminal / re-login for chsh)${NC}"
 echo ""
 echo -e "${CYAN}Tool versions:${NC}"
-printf "  %-12s %s\n" "zsh"       "$(zsh --version 2>/dev/null || echo 'not installed')"
-printf "  %-12s %s\n" "ohmyzsh"   "$([ -d ~/.oh-my-zsh ] && echo 'present' || echo 'missing')"
-printf "  %-12s %s\n" "eza"       "$(eza --version 2>/dev/null | head -1 || echo 'not installed')"
-printf "  %-12s %s\n" "zoxide"    "$(zoxide --version 2>/dev/null || echo 'not installed')"
-printf "  %-12s %s\n" "starship"  "$(starship --version 2>/dev/null || echo 'not installed')"
-printf "  %-12s %s\n" "nvim"      "$(/opt/nvim/bin/nvim --version 2>/dev/null | head -1 || echo 'not installed')"
-printf "  %-12s %s\n" "stylua"    "$(stylua --version 2>/dev/null || echo 'not installed')"
-printf "  %-12s %s\n" "selene"    "$(selene --version 2>/dev/null || echo 'not installed')"
-printf "  %-12s %s\n" "fastfetch" "$(fastfetch --version 2>/dev/null | head -1 || echo 'not installed')"
-printf "  %-12s %s\n" "yazi"      "$(yazi --version 2>/dev/null | head -1 || echo 'not installed')"
-printf "  %-12s %s\n" "fzf"       "$(fzf --version 2>/dev/null || echo 'not installed')"
-printf "  %-12s %s\n" "ranger"    "$(ranger --version 2>/dev/null | head -1 || echo 'not installed')"
+printf "  %-14s %s\n" "zsh"         "$(zsh --version 2>/dev/null || echo 'not installed')"
+printf "  %-14s %s\n" "ohmyzsh"     "$([ -d ~/.oh-my-zsh ] && echo 'present' || echo 'missing')"
+printf "  %-14s %s\n" "eza"         "$(eza --version 2>/dev/null | head -1 || echo 'not installed')"
+printf "  %-14s %s\n" "zoxide"      "$(zoxide --version 2>/dev/null || echo 'not installed')"
+printf "  %-14s %s\n" "starship"    "$(starship --version 2>/dev/null || echo 'not installed')"
+printf "  %-14s %s\n" "nvim"        "$(/opt/nvim/bin/nvim --version 2>/dev/null | head -1 || echo 'not installed')"
+printf "  %-14s %s\n" "stylua"      "$(stylua --version 2>/dev/null || echo 'not installed')"
+printf "  %-14s %s\n" "selene"      "$(selene --version 2>/dev/null || echo 'not installed')"
+printf "  %-14s %s\n" "fastfetch"   "$(fastfetch --version 2>/dev/null | head -1 || echo 'not installed')"
+printf "  %-14s %s\n" "yazi"        "$(yazi --version 2>/dev/null | head -1 || echo 'not installed')"
+printf "  %-14s %s\n" "fzf"         "$(fzf --version 2>/dev/null || echo 'not installed')"
+printf "  %-14s %s\n" "ranger"      "$(ranger --version 2>/dev/null | head -1 || echo 'not installed')"
 
 # ── Skipped steps summary ─────────────────────────────────────
 if [ ${#SKIPPED[@]} -gt 0 ]; then
