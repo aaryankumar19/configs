@@ -312,4 +312,22 @@ echo -e "${CYAN}Tool versions:${NC}"
 printf "  %-12s %s\n" "zsh"       "$(zsh --version 2>/dev/null || echo 'not installed')"
 printf "  %-12s %s\n" "ohmyzsh"   "$([ -d ~/.oh-my-zsh ] && echo 'present' || echo 'missing')"
 printf "  %-12s %s\n" "eza"       "$(eza --version 2>/dev/null | head -1 || echo 'not installed')"
-printf "  
+printf "  %-12s %s\n" "zoxide"    "$(zoxide --version 2>/dev/null || echo 'not installed')"
+printf "  %-12s %s\n" "starship"  "$(starship --version 2>/dev/null || echo 'not installed')"
+printf "  %-12s %s\n" "nvim"      "$(/opt/nvim/bin/nvim --version 2>/dev/null | head -1 || echo 'not installed')"
+printf "  %-12s %s\n" "stylua"    "$(stylua --version 2>/dev/null || echo 'not installed')"
+printf "  %-12s %s\n" "selene"    "$(selene --version 2>/dev/null || echo 'not installed')"
+printf "  %-12s %s\n" "fastfetch" "$(fastfetch --version 2>/dev/null | head -1 || echo 'not installed')"
+printf "  %-12s %s\n" "yazi"      "$(yazi --version 2>/dev/null | head -1 || echo 'not installed')"
+printf "  %-12s %s\n" "fzf"       "$(fzf --version 2>/dev/null || echo 'not installed')"
+printf "  %-12s %s\n" "ranger"    "$(ranger --version 2>/dev/null | head -1 || echo 'not installed')"
+
+# ── Skipped steps summary ─────────────────────────────────────
+if [ ${#SKIPPED[@]} -gt 0 ]; then
+  echo ""
+  echo -e "${YELLOW}⚠ The following steps were skipped due to errors:${NC}"
+  for item in "${SKIPPED[@]}"; do
+    echo -e "  ${RED}✗${NC} $item"
+  done
+  echo -e "${YELLOW}Re-run the script or install them manually.${NC}"
+fi
